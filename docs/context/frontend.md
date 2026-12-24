@@ -27,23 +27,26 @@ resources/js/
 │   ├── usePermission.ts             # Helper RBAC UI (can, canAny, canAll, hasRole, isSuperAdmin)
 │   └── useTheme.ts                  # Manajemen preferensi tema Light/Dark SSR-safe (useSyncExternalStore)
 ├── components/                      # Komponen UI reusable terbagi menurut tanggung jawab
-│   ├── ui/                          # [Konseptual: Components/UI/] Primitif antarmuka (Button, Input, Select, Badge, Card, DataTable, Pagination, ThemeToggle)
+│   ├── ui/                          # [Konseptual: Components/UI/] Primitif antarmuka (Button, Input, PasswordInput, Select, Badge, Card, DataTable, Pagination, ThemeToggle)
 │   ├── feedback/                    # [Konseptual: Components/Feedback/] State & umpan balik (EmptyState, LoadingSkeleton, ErrorState, FieldError, FlashMessage)
 │   ├── icons/                       # Ikon SVG geometris 1.5px stroke square/miter (ArchitecturalIcons.tsx)
 │   ├── auth/                        # Kontrol tampilan akses (Can.tsx)
 │   ├── roles/                       # Form reusable Role + matriks permission (RoleForm.tsx)
 │   └── users/                       # Form reusable User + penetapan role (UserForm.tsx)
 ├── layouts/                         # [Konseptual: Layouts/] Layout persisten halaman
-│   ├── AppLayout.tsx                # Shell operasional (Sidebar responsif, Topbar, FlashMessage, SkipLink, Konfirmasi Logout)
-│   └── AuthLayout.tsx               # Shell halaman autentikasi (Login, Forgot/Reset Password) + FlashMessage
+│   ├── AppLayout.tsx                # Shell operasional (Sidebar responsif + Profil Saya, Topbar, FlashMessage, SkipLink, Konfirmasi Logout)
+│   └── AuthLayout.tsx               # Shell halaman autentikasi (Login, Register, Forgot/Reset Password) + FlashMessage
 └── pages/                           # [Konseptual: Pages/] Komponen halaman 1:1 dengan inertia.Render("...")
-    ├── Welcome.tsx                  # Halaman publik awal selaras design system Architectural Ledger
+    ├── Welcome.tsx                  # Halaman publik awal selaras design system Architectural Ledger (CTA Masuk & Daftar Akun)
     ├── Error.tsx                    # Halaman error HTTP (403, 404, 500)
     ├── Dashboard.tsx                # Halaman ringkasan pasca-login
     ├── Auth/
     │   ├── Login.tsx
+    │   ├── Register.tsx
     │   ├── ForgotPassword.tsx
     │   └── ResetPassword.tsx
+    ├── Profile/
+    │   └── Edit.tsx                 # Update profil & ganti kata sandi mandiri (dua useForm + error bag terpisah)
     ├── Users/
     │   ├── Index.tsx
     │   ├── Create.tsx
@@ -318,6 +321,28 @@ Selaras dengan `.agents/skills/inertia-frontend/SKILL.md` dan kebutuhan kontrol 
 3. **Penanganan Expired CSRF / Session di Klien**:
    - Secara utama, backend `renderError` mengembalikan `303 See Other` dengan `flash.warning` sehingga SweetAlert2 tampil otomatis.
    - Sebagai jaring pengaman tambahan untuk request non-form atau jaringan terputus, daftarkan listener `router.on('httpException', ...)` atau `router.on('networkError', ...)` di `app.tsx` yang menampilkan alert SweetAlert2 yang informatif.
+
+### 4.4 Kontrak UI Autentikasi Fase 6 (Lockout, Register & Profile)
+
+1. **`resources/js/components/ui/PasswordInput.tsx`**:
+   - Primitif kata sandi reusable dengan tombol toggle tampilkan/sembunyikan berukuran minimal `44x44px` (`min-h-11 min-w-11`), `aria-label` dinamis, `aria-pressed`, `aria-controls`, `focus-visible:-outline-offset-2`, `hint`, dan `FieldError`.
+   - Dipakai konsisten pada `Auth/Login.tsx`, `Auth/Register.tsx`, dan `Profile/Edit.tsx`.
+2. **`resources/js/pages/Auth/Login.tsx` (UX Lockout 6x / 60 Menit)**:
+   - Membaca pesan blokir dari `errors.email` atau `flash.error` dengan pola prefix `"Terlalu banyak percobaan masuk"` dan regex `(\d+)\s+menit`. Backend tidak mengirim field terpisah (`retry_after` / `locked_until`), sehingga frontend mem-parse sisa menit secara defensif tanpa menebak detik.
+   - Menampilkan banner inline `id="login-lockout-alert"` (`role="alert"`, `aria-live="polite"`, `tabular-nums`) dan tetap membiarkan `<FlashMessage />` memicu toast SweetAlert2 dari `flash.error`.
+   - Mengurangi sisa menit via interval `60_000ms` (menghindari re-render tiap detik). Tombol submit dinonaktifkan dengan label `Diblokir (<N> menit)` hanya ketika email yang sedang diketik (trimmed, lowercase) cocok dengan email yang terkunci, sehingga pengguna tetap dapat beralih ke akun lain. Saat hitung mundur mencapai `0`, state dipertahankan pada `remainingMinutes: 0` agar pesan blokir usang pada props tidak muncul kembali.
+   - Saat error email adalah pesan lockout, error tidak diduplikasi di bawah input `Email`, sementara `aria-invalid` dan `aria-describedby="login-lockout-alert"` tetap terpasang.
+   - Menyertakan tautan navigasi `<Link href="/register">Daftar</Link>`.
+3. **`resources/js/pages/Auth/Register.tsx` (Registrasi Publik Guest)**:
+   - Memakai `AuthLayout`, `useForm` (`name`, `email`, `password`, `password_confirmation`), `PasswordInput`, dan `onFinish: () => reset('password', 'password_confirmation')`. Tidak pernah mengirim field `role`, `roles`, atau `permissions`.
+   - Menyertakan tautan kembali `<Link href="/login">Masuk</Link>`.
+4. **`resources/js/pages/Profile/Edit.tsx` & Akses `Profil Saya` di `AppLayout.tsx`**:
+   - Menu **Profil Saya** (`/profile`) ditempatkan di `navItems` tanpa gate `permission` (tampil untuk seluruh role terautentikasi pada sidebar desktop dan drawer mobile) serta sebagai tautan topbar `hidden sm:inline-flex` di sebelah `ThemeToggle compact` agar topbar mobile `375px` tetap lega.
+   - Menerima prop `user: AuthUser` (selaras 1:1 dengan `ProfileDTO` backend).
+   - Memisahkan dua instance `useForm` agar error dan reset tidak saling bertabrakan:
+     - `profileForm` (`PUT /profile`, `errorBag: 'updateProfile'`, `preserveScroll: true`): menyinkronkan ulang `setData` dan `setDefaults` dari `page.props.auth.user` saat sukses, serta menampilkan status `email_verified_at` dengan `Badge`.
+     - `passwordForm` (`PUT /profile/password`, `errorBag: 'updatePassword'`, `preserveScroll: true`): memanggil `passwordForm.reset()` pada `onSuccess` untuk membersihkan ketiga input kata sandi setelah berhasil diperbarui.
+   - Seluruh notifikasi sukses/gagal tetap bersumber tunggal dari `flash.success` / `flash.error` backend melalui `<FlashMessage />` (tidak ada `swal.success` ganda di klien).
 
 ---
 

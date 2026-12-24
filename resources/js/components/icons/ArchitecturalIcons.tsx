@@ -242,3 +242,61 @@ export function KeyIcon({ className = 'h-4 w-4', ...props }: IconProps) {
         </svg>
     );
 }
+
+export function ProfileIcon({ className = 'h-4 w-4', ...props }: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinecap="square"
+            strokeLinejoin="miter"
+            aria-hidden="true"
+            className={className}
+            {...props}
+        >
+            <rect x="2.5" y="2.5" width="15" height="15" />
+            <rect x="7.5" y="5.5" width="5" height="4.5" />
+            <path d="M5 17.5V15C5 13.3 6.3 12 8 12H12C13.7 12 15 13.3 15 15V17.5" />
+        </svg>
+    );
+}
+
+export function EyeIcon({ className = 'h-4 w-4', ...props }: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinecap="square"
+            strokeLinejoin="miter"
+            aria-hidden="true"
+            className={className}
+            {...props}
+        >
+            <path d="M2 10L6 5.5H14L18 10L14 14.5H6L2 10Z" />
+            <rect x="8" y="8" width="4" height="4" />
+        </svg>
+    );
+}
+
+export function EyeOffIcon({ className = 'h-4 w-4', ...props }: IconProps) {
+    return (
+        <svg
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.5}
+            strokeLinecap="square"
+            strokeLinejoin="miter"
+            aria-hidden="true"
+            className={className}
+            {...props}
+        >
+            <path d="M2 10L6 5.5H14L18 10L14 14.5H6L2 10Z" />
+            <path d="M3.5 16.5L16.5 3.5" />
+        </svg>
+    );
+}

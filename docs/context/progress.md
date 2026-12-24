@@ -78,6 +78,11 @@
 | Fase 4 | `T4.3` | Modul **Permission Listing** read-only (backend + UI + feature test) | `P1` | `T4.2` | `[x] Done` |
 | Fase 5 | `T5.1` | Pembersihan scaffold contoh backend & audit `/ponytail-audit` + `/antislop-code` | `P2` | `T4.1`, `T4.2`, `T4.3` | `[x] Done` |
 | Fase 5 | `T5.2` | Hardening keamanan, verifikasi penuh SSR + race test, dan pembaruan `README.md` | `P2` | `T5.1` | `[x] Done` |
+| Fase 6 | `T6.1` | Migrasi persisten `login_attempts` & verifikasi seeder idempotent role `user` | `P0` | `T5.2` | `[x] Done` |
+| Fase 6 | `T6.2` | Implementasi **Login Lockout** persisten (gagal 6x = blokir 60 menit) + feature tests | `P0` | `T6.1` | `[x] Done` |
+| Fase 6 | `T6.3` | Implementasi **Register** publik guest (transaksi atomik + default role `user`) + feature tests | `P0` | `T6.1` | `[x] Done` |
+| Fase 6 | `T6.4` | Implementasi **Profile & Password** akun sendiri (anti-IDOR, error bags, session invalidation) + feature tests | `P0` | `T5.2` | `[x] Done` |
+| Fase 6 | `T6.5` | Frontend **Login Lockout UX**, **Register**, **Profile & Ganti Password** (`PasswordInput`, dual `useForm` error bags, link `Profil Saya`) | `P0` | `T6.2`, `T6.3`, `T6.4` | `[x] Done` |
 
 ---
 
@@ -506,3 +511,100 @@
   - `npm run check` exit code `0` (0 error, 0 warning).
   - `npm run build:ssr` exit code `0` (menghasilkan `public/build/manifest.json` dan `bootstrap/ssr/app.js`).
   - `/antislop-ui` Delivery Gate akhir & `/ponytail-review` final lulus seluruhnya.
+
+---
+
+## Fase 6: Ekstensi Keamanan Autentikasi, Registrasi & Profil Mandiri (`P0`)
+
+### `T6.1`: Migrasi Persisten `login_attempts` & Verifikasi Seeder Role `user`
+- **Status:** `[x] Done`
+- **Prioritas:** `P0`
+- **Dependensi:** `T5.2`
+- **Files:**
+  - Create: `database/migrations/2026_12_25_000000_create_login_attempts_table.go`
+  - Modify: `database/migrations/migrations.go`
+  - Verify: `database/seeders/rbac.go` (role `user` + `dashboard.view` idempotent)
+- **Checklist:**
+  - [x] Buat migrasi forward-only tabel `login_attempts` (`attempt_key` `CHAR(64) PK`, `attempts`, `locked_until`, `last_attempt_at`, InnoDB `utf8mb4_unicode_ci`).
+  - [x] Daftarkan migrasi di `migrations.All` (`database/migrations/migrations.go`).
+  - [x] Jalankan `go run . migrate` dan verifikasi seeder `go run . db:seed` lulus bersih.
+- **Definition of Done (DoD):**
+  - `go run . migrate` exit code `0`.
+  - `go test -race -count=1 ./...` exit code `0`.
+
+### `T6.2`: Login Lockout Persisten (Gagal 6x = Blokir 1 Jam)
+- **Status:** `[x] Done`
+- **Prioritas:** `P0`
+- **Dependensi:** `T6.1`
+- **Files:**
+  - Create: `actions/login_lockout.go`
+  - Modify: `handlers/sessionauth/sessionauth.go`
+  - Modify: `tests/feature/auth_test.go`
+- **Checklist:**
+  - [x] Implementasikan `LoginAttemptKey`, `CheckLoginLockout`, `RecordFailedLoginAttempt` (`InsertOrIgnore` + `LockForUpdate` dalam transaksi), `ClearLoginAttempts`, dan `LockoutMinutes`.
+  - [x] Tolak percobaan saat terkunci sebelum verifikasi password dengan `web.Invalid("email", msg)` + `flash.Error(r, msg)` memuat sisa menit tunggu.
+  - [x] Tulis feature tests: gagal 5x masih bisa login + reset counter ke 0, gagal ke-6 kunci 60 menit, tolak saat terkunci (termasuk password benar), isolasi IP lain, dan unlock otomatis setelah 60 menit.
+- **Definition of Done (DoD):**
+  - `go vet ./...`, `go test -race -count=1 ./...`, `go build ./...` exit code `0`.
+
+### `T6.3`: Registrasi Publik Guest dengan Default Role `user`
+- **Status:** `[x] Done`
+- **Prioritas:** `P0`
+- **Dependensi:** `T6.1`
+- **Files:**
+  - Modify: `actions/users.go` (`RegisterUser`)
+  - Create: `handlers/registrations/registrations.go`
+  - Modify: `routes/web.go`
+  - Test: `tests/feature/registrations_test.go`
+- **Checklist:**
+  - [x] Tambahkan route guest `GET /register` dan `POST /register` (dengan throttle terpisah).
+  - [x] Validasi ketat (`name`, `email` lowercase + unik, `password` min 8 + `hash.Password` + `confirmed`) tanpa menerima field `role`/`roles`/`permissions`.
+  - [x] Bungkus pembuatan user + penetapan role `user` Spatie dalam DB Transaction atomik (`actions.RegisterUser`), auto-login ke `dashboard` dengan `flash.Success`.
+  - [x] Tulis feature tests termasuk bukti rollback atomik jika role `user` tidak tersedia.
+- **Definition of Done (DoD):**
+  - `go vet ./...`, `go test -race -count=1 ./...`, `go build ./...` exit code `0`.
+
+### `T6.4`: Update Profil & Ganti Password Akun Terautentikasi
+- **Status:** `[x] Done`
+- **Prioritas:** `P0`
+- **Dependensi:** `T5.2`
+- **Files:**
+  - Modify: `actions/users.go` (`UpdateProfile`)
+  - Create: `handlers/profile/profile.go`
+  - Create: `handlers/profilepassword/profilepassword.go`
+  - Modify: `routes/web.go`
+  - Test: `tests/feature/profile_test.go`
+- **Checklist:**
+  - [x] Tambahkan route terautentikasi `GET /profile`, `PUT|PATCH /profile`, dan `PUT|PATCH /profile/password` yang dapat diakses seluruh role yang login.
+  - [x] Terapkan anti-IDOR (`models.CurrentUser(r)`), anti-mass-assignment (whitelist `name`, `email`; reset `email_verified_at` jika email berubah), unik email `Ignore(user)`, dan named error bag `"updateProfile"`.
+  - [x] Terapkan ganti password dengan `auth.CurrentPassword` + `auth.UpdatePassword` (mencabut sesi perangkat lain) pada named error bag `"updatePassword"`.
+  - [x] Tulis feature tests lengkap (guest, multi-role, anti-IDOR, anti-mass-assignment, duplikat email, `PUT`/`PATCH`, invalidasi sesi perangkat lain).
+- **Definition of Done (DoD):**
+  - `go vet ./...`, `go test -race -count=1 ./...`, `go build ./...` exit code `0`.
+
+### `T6.5`: Frontend Login Lockout UX, Register, Profile & Ganti Password
+- **Status:** `[x] Done` (seluruh DoD CLI terverifikasi exit code `0` oleh user; uji klik browser manual belum dilaporkan)
+- **Prioritas:** `P0`
+- **Dependensi:** `T6.2`, `T6.3`, `T6.4`
+- **Files:**
+  - Modify: `resources/js/components/icons/ArchitecturalIcons.tsx` (`ProfileIcon`, `EyeIcon`, `EyeOffIcon`)
+  - Create: `resources/js/components/ui/PasswordInput.tsx`
+  - Modify: `resources/js/pages/Auth/Login.tsx`
+  - Create: `resources/js/pages/Auth/Register.tsx`
+  - Modify: `resources/js/pages/Welcome.tsx`
+  - Modify: `resources/js/layouts/AppLayout.tsx`
+  - Create: `resources/js/pages/Profile/Edit.tsx`
+- **Checklist:**
+  - [x] Implementasi `PasswordInput` aksesibel (tap target `44x44px`, `aria-label`, `aria-pressed`, `aria-controls`, `focus-visible:-outline-offset-2`).
+  - [x] Perbarui `Auth/Login.tsx` dengan parsing lockout `(\d+)\s+menit`, banner inline `role="alert"`, timer `60_000ms`, disable tombol khusus email terkunci, stop di `remainingMinutes: 0` agar banner usang tidak muncul ulang, dan tautan ke `/register`.
+  - [x] Implementasi `Auth/Register.tsx` (`AuthLayout`, `useForm`, `PasswordInput`, tanpa field role/permission) + tautan sekunder `Daftar Akun` di `Welcome.tsx`.
+  - [x] Tambahkan akses **Profil Saya** tanpa gate `permission` di `AppLayout.tsx` (sidebar/drawer + topbar `sm:`) dan implementasikan `Profile/Edit.tsx` dengan dua `useForm` terpisah (`errorBag: 'updateProfile'` dan `errorBag: 'updatePassword'`), reset input kata sandi saat sukses, serta toast SweetAlert2 tunggal via `<FlashMessage />`.
+  - [x] Sinkronisasi `docs/context/frontend.md` dan `docs/context/arsitektur.md`.
+  - [x] Verifikasi CLI manual oleh user: `npm run types:check`, `npm run check` (`49` formatted, `45` files 0 error/0 warning), `npm run build` (`622` modules, `247ms`), `go test -race -count=1 ./...` (`4.057s`), dan scan larangan keras frontend lulus exit code `0`.
+  - [ ] Cek klik nyata browser (`375px` mobile & `1280px` desktop, Light & Dark Mode) untuk alur lockout, register, dan profile/password (menunggu uji manual user).
+- **Definition of Done (DoD):**
+  - `npm run types:check` exit code `0`.
+  - `npm run check` exit code `0` (0 error, 0 warning).
+  - `npm run build` exit code `0`.
+  - `go test -race -count=1 ./...` exit code `0`.
+  - Scan larangan keras (`alert`/`confirm`/`prompt`, `console.log`, `any`, `@ts-ignore`) di `resources/js/` bersih.

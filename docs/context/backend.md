@@ -254,12 +254,15 @@ Selalu pasang `auth.Authenticate{}` pada grup luar terlebih dahulu, lalu pasang 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("home")
 
-	// Rute Tamu (Login & Reset Password dengan rate-limit terpisah)
+	// Rute Tamu (Login, Registrasi & Reset Password dengan proteksi throttle/lockout)
 	passwordThrottle := middleware.ThrottlePerMinute(5).WithBucket("passwords")
+	registerThrottle := middleware.ThrottlePerMinute(10).WithBucket("registrations")
 
 	guest := route.Middleware(auth.RedirectIfAuthenticated{})
 	guest.Get("/login", sessionauth.Create).Name("login")
 	guest.Post("/login", sessionauth.Store).Name("login.store")
+	guest.Get("/register", registrations.Create).Name("register")
+	guest.Post("/register", registrations.Store).Middleware(registerThrottle).Name("register.store")
 	guest.Get("/forgot-password", passwords.Create).Name("password.request")
 	guest.Post("/forgot-password", passwords.Store).Middleware(passwordThrottle).Name("password.email")
 	guest.Get("/reset-password/{token}", passwords.Edit).Name("password.reset")
@@ -271,6 +274,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 	app.Get("/dashboard", dashboard.Show).
 		Middleware(rbac.Gate().Permissions(rbac.PermDashboardView)).
 		Name("dashboard")
+
+	// Profil & Ganti Password (terbuka untuk seluruh role yang terautentikasi, anti-IDOR via CurrentUser)
+	app.Get("/profile", profile.Edit).Name("profile.edit")
+	app.Match([]string{http.MethodPut, http.MethodPatch}, "/profile", profile.Update).Name("profile.update")
+	app.Match([]string{http.MethodPut, http.MethodPatch}, "/profile/password", profilepassword.Update).Name("profile.password.update")
 
 	// Resource Users dengan proteksi permission granular per aksi
 	usersGroup := app.Prefix("/users")
@@ -688,3 +696,20 @@ Dengan kontrak di atas, listener global SweetAlert2 di Sesi 3 cukup membaca `use
    - `actions.DeleteUser` memanggil `grants.SyncRoles(ctx)` dan `grants.SyncPermissions(ctx)` sebelum `model.Delete(ctx, user)` karena tabel pivot Spatie bersifat polimorfik (tanpa FK ke `users`).
    - Pada `handlers/roles/roles.go` (`Edit`, `Update`, `Destroy`), aktor tanpa permission Spatie tetap menerima HTTP `403`, sedangkan aktor berizin yang mencoba mengubah/menghapus `super-admin` atau menghapus role yang masih memiliki pengguna aktif menerima redirect ke `/roles` disertai `flash.Error` (HTTP `403` tetap dikembalikan untuk request `ExpectsJSON()` dan pemanggilan policy langsung).
 4. **Helper Bersama**: `actions.uniqueNameRefs` dipakai ulang oleh `actions/roles.go` dan `actions/users.go`; `authorizeRoleUpdate` dipakai ulang oleh `roles.Edit` dan `roles.Update`.
+
+### 4.5 Kontrak Ekstensi Autentikasi, Lockout & Profil (Fase 6)
+
+1. **Login Lockout Persisten (`actions/login_lockout.go`, `handlers/sessionauth/sessionauth.go`)**:
+   - Kunci unik: `SHA-256(lowercase(ascii(trim(email))) + "|" + r.IPNetwork())` disimpan di tabel `login_attempts` (persisten lintas restart, tidak membedakan email terdaftar vs tidak terdaftar).
+   - Kegagalan ke-1 hingga ke-5 mengembalikan `web.Invalid("email", "Email atau kata sandi tidak sesuai.")` tanpa memblokir; percobaan ke-6 yang berhasil tetap diterima dan langsung menghapus baris counter (`ClearLoginAttempts`).
+   - Pada kegagalan ke-6, `locked_until` diset `date.Now(r) + 60 menit`. Selama `locked_until > now`, permintaan ditolak oleh `CheckLoginLockout` **sebelum** `auth.Attempt` (cegah brute-force & timing attack) dengan pesan sisa menit (`1..60 menit`) melalui `web.Invalid("email", msg)` dan `flash.Error(r, msg)` (untuk non-JSON/Inertia).
+   - Setelah 60 menit berakhir atau saat login berhasil, baris `login_attempts` dihapus sehingga counter kembali `0`.
+2. **Registrasi Publik Guest (`handlers/registrations/registrations.go`, `actions.RegisterUser`)**:
+   - Rute: `GET /register` (`Auth/Register`, route `register`), `POST /register` (`register.store`, throttle `10/menit` bucket `"registrations"`).
+   - Input hanya mengizinkan `name`, `email` (`transform:"lowercase"`, unik), `password` (`min:8`, `hash.Password`, `confirmed`). Field `role`/`roles`/`permissions` tidak pernah diterima dari request body.
+   - `actions.RegisterUser` membungkus pembuatan user + penetapan role default `rbac.RoleUser` (`user`) dalam `db.TransactionValue` (rollback atomik bila gagal). Setelah sukses, dispatch `auth.Registered[models.User]`, auto-login via `auth.Login`, kirim `flash.Success(r, "Akun berhasil didaftarkan.")`, dan redirect ke `dashboard`.
+3. **Update Profil & Ganti Password (`handlers/profile/`, `handlers/profilepassword/`)**:
+   - Rute (dibalik `auth.Authenticate{}`, terbuka bagi semua role terautentikasi):
+     - `GET /profile` (`profile.edit`): merender komponen Inertia `"Profile/Edit"` dengan prop `"user"` berupa `ProfileDTO` (`id`, `name`, `email`, `email_verified_at`) tanpa `password` atau `remember_token`.
+     - `PUT|PATCH /profile` (`profile.update`): mengambil user mutlak dari `models.CurrentUser(r)` (anti-IDOR), memvalidasi pada error bag **`"updateProfile"`** (`model.Unique[models.User]("email").Ignore(user)`), mendukung update penuh (`PUT`) dan parsial (`PATCH` via `validation.Sometimes[string]`). Perubahan email ke alamat baru otomatis mereset `email_verified_at` menjadi `nil`. Sukses mengirim `flash.Success(r, "Profil berhasil diperbarui.")` dan redirect ke `profile.edit`.
+     - `PUT|PATCH /profile/password` (`profile.password.update`): memvalidasi `current_password` (`auth.CurrentPassword`) dan `password` (`min:8`, `hash.Password`, `confirmed`) pada error bag **`"updatePassword"`**, lalu memanggil `auth.UpdatePassword(r, form.Password)` yang memperbarui hash, menjaga sesi perangkat saat ini, serta mencabut sesi dan remember cookie di perangkat lain. Sukses mengirim `flash.Success(r, "Kata sandi berhasil diperbarui.")` dan redirect ke `profile.edit`.

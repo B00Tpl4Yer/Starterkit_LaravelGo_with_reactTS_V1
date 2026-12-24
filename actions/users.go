@@ -7,9 +7,29 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/model"
+	"go.laravel.com/validation"
 
 	"app/models"
+	"app/rbac"
 )
+
+func RegisterUser(ctx context.Context, name, email, password string) (models.User, error) {
+	return CreateUser(ctx, name, email, password, []string{rbac.RoleUser.Name()})
+}
+
+func UpdateProfile(ctx context.Context, user *models.User, name, email validation.Sometimes[string]) error {
+	values := db.Values{
+		"name":  name,
+		"email": email,
+	}
+	if nextEmail, present := email.Get(); present && nextEmail != user.Email {
+		values["email_verified_at"] = nil
+	}
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		return model.Update(ctx, user, values)
+	})
+}
 
 func CreateUser(ctx context.Context, name, email, password string, roleNames []string) (models.User, error) {
 	return db.TransactionValue(ctx, func(ctx context.Context) (models.User, error) {

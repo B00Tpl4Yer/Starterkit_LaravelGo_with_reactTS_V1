@@ -8,6 +8,7 @@ import {
     KeyIcon,
     LogoutIcon,
     MenuIcon,
+    ProfileIcon,
     ShieldCheckIcon,
     UsersIcon,
 } from '@/components/icons/ArchitecturalIcons';
@@ -93,6 +94,12 @@ export function AppLayout({ title, subtitle, actions, children }: AppLayoutProps
                 permission: 'permissions.view',
                 matchPrefix: '/permissions',
                 icon: <KeyIcon className="h-4 w-4 shrink-0" />,
+            },
+            {
+                label: 'Profil Saya',
+                href: '/profile',
+                matchPrefix: '/profile',
+                icon: <ProfileIcon className="h-4 w-4 shrink-0" />,
             },
         ];
 
@@ -262,6 +269,23 @@ export function AppLayout({ title, subtitle, actions, children }: AppLayoutProps
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2">
+                            {user ? (
+                                <Link
+                                    href="/profile"
+                                    aria-current={isActiveRoute('/profile') ? 'page' : undefined}
+                                    className={[
+                                        'hidden min-h-11 items-center gap-2 rounded-md border px-3 text-sm font-medium',
+                                        'transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2',
+                                        'focus-visible:outline-primary sm:inline-flex',
+                                        isActiveRoute('/profile')
+                                            ? 'border-primary/40 bg-primary-soft text-primary-tint-ink'
+                                            : 'border-border-strong bg-surface text-ink hover:bg-surface-subtle',
+                                    ].join(' ')}
+                                >
+                                    <ProfileIcon className="h-4 w-4 shrink-0" />
+                                    <span>Profil Saya</span>
+                                </Link>
+                            ) : null}
                             <ThemeToggle compact />
                         </div>
                     </header>

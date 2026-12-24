@@ -37,9 +37,14 @@ export default function Welcome({ laravelVersion }: Props) {
                                 Buka Dashboard
                             </Link>
                         ) : (
-                            <Link href="/login" className={buttonClasses({ variant: 'primary' })}>
-                                Masuk ke Aplikasi
-                            </Link>
+                            <>
+                                <Link href="/login" className={buttonClasses({ variant: 'primary' })}>
+                                    Masuk ke Aplikasi
+                                </Link>
+                                <Link href="/register" className={buttonClasses({ variant: 'secondary' })}>
+                                    Daftar Akun
+                                </Link>
+                            </>
                         )}
                     </div>
 

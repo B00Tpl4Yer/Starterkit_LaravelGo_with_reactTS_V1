@@ -108,8 +108,11 @@ StarterKitGo_V1/
 │
 ├── handlers/                        # Satu package Go datar per resource atau sub-resource (CRUD standar)
 │   ├── welcome/welcome.go           # Handler halaman awal
-│   ├── sessionauth/sessionauth.go   # Login & Logout (Create, Store, Destroy)
+│   ├── sessionauth/sessionauth.go   # Login (lockout 6x/60m) & Logout (Create, Store, Destroy)
+│   ├── registrations/registrations.go # Registrasi publik guest + default role user (Create, Store)
 │   ├── passwords/passwords.go       # Forgot & Reset Password
+│   ├── profile/profile.go           # Profil akun sendiri (Edit, Update PUT/PATCH)
+│   ├── profilepassword/profilepassword.go # Ganti password akun sendiri (Update PUT/PATCH)
 │   ├── dashboard/dashboard.go       # Halaman utama pasca-login
 │   ├── users/users.go               # Manajemen user (CRUD + search/filter/pagination)
 │   ├── roles/roles.go               # Manajemen role & sinkronisasi permission Spatie
@@ -117,7 +120,7 @@ StarterKitGo_V1/
 │
 ├── rbac/                            # Konstanta role/permission, SubjectOf, Configure (Config.Before + migrasi tabel), Gate()
 │
-├── actions/                         # Fungsi mutasi transaksional stateless (actions/users.go, actions/roles.go)
+├── actions/                         # Fungsi mutasi transaksional stateless (users.go, roles.go, login_lockout.go)
 │
 ├── models/                          # Model database + embed model.Model + auth.Authenticatable
 │   └── user.go                      # Struct User, auth methods, CurrentUser(ctx)
@@ -144,7 +147,8 @@ StarterKitGo_V1/
 ├── database/
 │   ├── migrations/                  # Migrasi forward-only + registrasi eksplisit di migrations.All
 │   │   ├── migrations.go
-│   │   └── 0001_01_01_000000..000003_*.go
+│   │   ├── 0001_01_01_000000..000003_*.go
+│   │   └── 2026_12_25_000000_create_login_attempts_table.go
 │   ├── schema/schema.go             # Embed schema dump SQL (//go:embed *)
 │   ├── seeders/                     # Seeder idempotent (seeders.go, rbac.go, super_admin.go)
 │   └── factories/user.go            # Factory model untuk testing dan seeding
@@ -160,7 +164,7 @@ StarterKitGo_V1/
 │       ├── hooks/                   # Custom hooks reusable (usePermission.ts, useTheme.ts)
 │       ├── layouts/                 # Layout halaman (AppLayout.tsx, AuthLayout.tsx) + FlashMessage SweetAlert2
 │       ├── components/              # Komponen UI terstruktur:
-│       │   ├── ui/                  # Button, Input, Select, Badge, Card, DataTable, Pagination, ThemeToggle
+│       │   ├── ui/                  # Button, Input, PasswordInput, Select, Badge, Card, DataTable, Pagination, ThemeToggle
 │       │   ├── feedback/            # FlashMessage, EmptyState, LoadingSkeleton, ErrorState, FieldError
 │       │   ├── icons/               # ArchitecturalIcons.tsx (1.5px stroke square/miter)
 │       │   ├── auth/                # Kontrol tampilan RBAC (Can.tsx)
@@ -170,7 +174,8 @@ StarterKitGo_V1/
 │           ├── Welcome.tsx
 │           ├── Error.tsx
 │           ├── Dashboard.tsx
-│           ├── Auth/{Login,ForgotPassword,ResetPassword}.tsx
+│           ├── Auth/{Login,Register,ForgotPassword,ResetPassword}.tsx
+│           ├── Profile/Edit.tsx
 │           ├── Users/{Index,Create,Edit}.tsx
 │           ├── Roles/{Index,Create,Edit}.tsx
 │           └── Permissions/Index.tsx

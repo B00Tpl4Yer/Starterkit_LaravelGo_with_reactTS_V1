@@ -8,9 +8,11 @@ import (
 
 	permission "github.com/spatie/laravel-permission-go"
 	"go.laravel.com/auth"
+	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/mailtest"
 
+	"app/actions"
 	"app/database/factories"
 	"app/models"
 	"app/rbac"
@@ -102,7 +104,7 @@ func TestUserCanLoginWithNormalizedEmailAndLogoutClearsEncryptedHistory(t *testi
 		AssertRedirectToRoute("login")
 }
 
-func TestLoginValidatesInputRejectsInvalidCredentialsAndThrottlesAfterFiveAttempts(t *testing.T) {
+func TestLoginAllowsFiveFailuresAndResetsCounterOnSuccess(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()
 
@@ -112,7 +114,7 @@ func TestLoginValidatesInputRejectsInvalidCredentialsAndThrottlesAfterFiveAttemp
 	}
 
 	user := client.Create(factories.User, func(u *models.User) {
-		u.Email = "throttle@starterkit.test"
+		u.Email = "fivefails@starterkit.test"
 		u.Password = hashed
 	})
 	if err := permission.AssignRole(ctx, &user, rbac.RoleUser); err != nil {
@@ -126,18 +128,130 @@ func TestLoginValidatesInputRejectsInvalidCredentialsAndThrottlesAfterFiveAttemp
 
 	for range 5 {
 		ic.From("/login").Post("/login", url.Values{
-			"email":    {"throttle@starterkit.test"},
+			"email":    {"fivefails@starterkit.test"},
 			"password": {"wrong-password"},
-		}).AssertRedirectBackWithErrors("email")
+		}).
+			AssertRedirectBackWithErrors("email").
+			AssertInvalidMessage("email", "Email atau kata sandi tidak sesuai.").
+			AssertFlashMissing("error")
+	}
+
+	// Sixth attempt with valid credentials succeeds because lockout only triggers on the 6th failure.
+	ic.From("/login").Post("/login", url.Values{
+		"email":    {"  FIVEFAILS@StarterKit.test  "},
+		"password": {"CorrectPass!2026"},
+	}).
+		AssertRedirectToRoute("dashboard").
+		AssertOK().
+		AssertProp("auth.user.id", user.ID).
+		AssertFlash("success", "Berhasil masuk ke akun.")
+
+	key := actions.LoginAttemptKey("fivefails@starterkit.test", "192.0.2.1")
+	remainingRows, err := db.Table("login_attempts").WhereEq("attempt_key", key).Count(ctx)
+	if err != nil {
+		t.Fatalf("count login_attempts after success: %v", err)
+	}
+	if remainingRows != 0 {
+		t.Fatalf("expected login_attempts counter reset after login success, got %d rows", remainingRows)
+	}
+
+	// Logging out and failing 5 more times must still allow a valid login, proving counter reset to 0.
+	ic.Post("/logout", nil).AssertRedirectToRoute("login")
+
+	for range 5 {
+		ic.From("/login").Post("/login", url.Values{
+			"email":    {"fivefails@starterkit.test"},
+			"password": {"wrong-again"},
+		}).
+			AssertRedirectBackWithErrors("email").
+			AssertFlashMissing("error")
 	}
 
 	ic.From("/login").Post("/login", url.Values{
-		"email":    {"throttle@starterkit.test"},
+		"email":    {"fivefails@starterkit.test"},
 		"password": {"CorrectPass!2026"},
-	}).AssertRedirectBackWithErrors("email")
+	}).
+		AssertRedirectToRoute("dashboard").
+		AssertOK().
+		AssertProp("auth.user.id", user.ID)
+}
 
-	ic.Travel(61*time.Second).Post("/login", url.Values{
-		"email":    {"throttle@starterkit.test"},
+func TestLoginLocksForOneHourOnSixthFailureAndUnlocksAfterExpiry(t *testing.T) {
+	client := tests.New(t)
+	client.FreezeSecond()
+	ctx := client.Context()
+
+	hashed, err := hash.Make(ctx, "CorrectPass!2026")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+
+	user := client.Create(factories.User, func(u *models.User) {
+		u.Email = "lockout@starterkit.test"
+		u.Password = hashed
+	})
+	if err := permission.AssignRole(ctx, &user, rbac.RoleUser); err != nil {
+		t.Fatalf("assign user role: %v", err)
+	}
+
+	ic := inertiaClient(t, client)
+
+	for range 5 {
+		ic.From("/login").Post("/login", url.Values{
+			"email":    {"lockout@starterkit.test"},
+			"password": {"wrong-password"},
+		}).
+			AssertRedirectBackWithErrors("email").
+			AssertFlashMissing("error")
+	}
+
+	// 6th failed attempt activates a 60-minute lockout and notifies via error bag and flash.error.
+	ic.From("/login").Post("/login", url.Values{
+		"email":    {"LOCKOUT@StarterKit.test"},
+		"password": {"wrong-password"},
+	}).
+		AssertRedirectBackWithErrors("email").
+		AssertInvalidMessage("email", "60 menit").
+		AssertFlash("error", "Terlalu banyak percobaan masuk yang gagal. Silakan coba lagi dalam 60 menit.")
+
+	// Even valid credentials must be rejected while locked out, reporting remaining minutes (+25m => 35m left).
+	ic.Travel(25*time.Minute).From("/login").Post("/login", url.Values{
+		"email":    {"lockout@starterkit.test"},
+		"password": {"CorrectPass!2026"},
+	}).
+		AssertRedirectBackWithErrors("email").
+		AssertInvalidMessage("email", "35 menit").
+		AssertFlash("error", "Terlalu banyak percobaan masuk yang gagal. Silakan coba lagi dalam 35 menit.").
+		AssertGuest()
+
+	// Still blocked at +59m (+34m more => 1m left).
+	ic.Travel(34*time.Minute).From("/login").Post("/login", url.Values{
+		"email":    {"lockout@starterkit.test"},
+		"password": {"CorrectPass!2026"},
+	}).
+		AssertRedirectBackWithErrors("email").
+		AssertInvalidMessage("email", "1 menit").
+		AssertGuest()
+
+	// Different IP is isolated and not locked out.
+	client.NewBrowser().WithIP("203.0.113.9").Post("/login", url.Values{
+		"email":    {"lockout@starterkit.test"},
+		"password": {"CorrectPass!2026"},
+	}).
+		AssertRedirectToRoute("dashboard").
+		AssertAuthenticatedAs(&user)
+
+	// After 60 minutes (+1m1s more => 60m1s total), lockout expires and counter resets to 0.
+	ic.Travel(time.Minute+time.Second).From("/login").Post("/login", url.Values{
+		"email":    {"lockout@starterkit.test"},
+		"password": {"wrong-after-expiry"},
+	}).
+		AssertRedirectBackWithErrors("email").
+		AssertInvalidMessage("email", "Email atau kata sandi tidak sesuai.").
+		AssertFlashMissing("error")
+
+	ic.Travel(time.Second).Post("/login", url.Values{
+		"email":    {"lockout@starterkit.test"},
 		"password": {"CorrectPass!2026"},
 	}).
 		AssertRedirectToRoute("dashboard").

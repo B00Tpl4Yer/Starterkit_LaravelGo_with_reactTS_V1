@@ -12,6 +12,9 @@ import (
 	"app/handlers/dashboard"
 	"app/handlers/passwords"
 	"app/handlers/permissions"
+	"app/handlers/profile"
+	"app/handlers/profilepassword"
+	"app/handlers/registrations"
 	"app/handlers/roles"
 	"app/handlers/sessionauth"
 	"app/handlers/users"
@@ -23,10 +26,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("home")
 
 	passwordThrottle := middleware.ThrottlePerMinute(5).WithBucket("passwords")
+	registerThrottle := middleware.ThrottlePerMinute(10).WithBucket("registrations")
 
 	guest := route.Middleware(auth.RedirectIfAuthenticated{})
 	guest.Get("/login", sessionauth.Create).Name("login")
 	guest.Post("/login", sessionauth.Store).Name("login.store")
+	guest.Get("/register", registrations.Create).Name("register")
+	guest.Post("/register", registrations.Store).Middleware(registerThrottle).Name("register.store")
 	guest.Get("/forgot-password", passwords.Create).Name("password.request")
 	guest.Post("/forgot-password", passwords.Store).Middleware(passwordThrottle).Name("password.email")
 	guest.Get("/reset-password/{token}", passwords.Edit).Name("password.reset")
@@ -37,6 +43,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 	app.Get("/dashboard", dashboard.Show).
 		Middleware(rbac.Gate().Permissions(rbac.PermDashboardView)).
 		Name("dashboard")
+
+	app.Get("/profile", profile.Edit).Name("profile.edit")
+	app.Match([]string{http.MethodPut, http.MethodPatch}, "/profile", profile.Update).Name("profile.update")
+	app.Match([]string{http.MethodPut, http.MethodPatch}, "/profile/password", profilepassword.Update).Name("profile.password.update")
 
 	app.Get("/users", users.Index).
 		Middleware(rbac.Gate().Permissions(rbac.PermUsersView)).

@@ -184,6 +184,13 @@ erDiagram
         datetime last_activity "Indexed"
     }
 
+    login_attempts {
+        char attempt_key PK "Length 64, SHA-256(email|ip_network)"
+        int attempts "Unsigned, Default 0"
+        datetime locked_until "Nullable, Indexed"
+        datetime last_attempt_at "Indexed"
+    }
+
     roles {
         bigint id PK
         varchar name "191"
@@ -229,7 +236,7 @@ erDiagram
 
 ### 3.2 Tabel Autentikasi & Infrastruktur Bawaan (`database/migrations/`)
 
-Keempat migrasi berikut **sudah tersedia dan terdaftar** di `database/migrations/migrations.go` pada baseline repositori:
+Kelima migrasi berikut terdaftar di `database/migrations/migrations.go`:
 
 #### A. Tabel `users` (`0001_01_01_000000_create_users_table.go`)
 Menyimpan identitas kredensial utama pengguna aplikasi.
@@ -270,7 +277,20 @@ Digunakan oleh `QUEUE_CONNECTION=database` (termasuk pengiriman email reset pass
 - **`failed_jobs`**: `id` (`BIGINT PK`), `job_id` (`VARCHAR(36) UNIQUE`), `connection`, `queue`, `payload`, `error`, `failed_at`, index `(connection, queue, failed_at)`.
 - **`job_batches`** & **`job_batch_jobs`**: Pelacakan eksekusi batch job paralel.
 
-#### E. Tabel Pelacak Migrasi Internal (`migrations`)
+#### E. Tabel Pelacak Percobaan Login & Lockout (`2026_12_25_000000_create_login_attempts_table.go`)
+Menyimpan counter percobaan login gagal dan masa blokir persisten (tahan restart server) untuk aturan **gagal 6x = blokir 60 menit** (`actions/login_lockout.go`):
+
+| Kolom | Tipe Blueprint / SQL MariaDB | Nullable | Index / Constraint | Keterangan Teknis |
+| :--- | :--- | :--- | :--- | :--- |
+| `attempt_key` | `Char("attempt_key").Length(64).Primary()` (`CHAR(64)`) | Tidak | `PRIMARY KEY` | SHA-256 hex dari `lowercase(ascii(trim(email))) + "\|" + r.IPNetwork()` (tanpa menyimpan PII email mentah) |
+| `attempts` | `Integer("attempts").Unsigned().Default(0)` (`INT UNSIGNED`) | Tidak | - | Jumlah percobaan login gagal beruntun (`0..6`) |
+| `locked_until` | `Timestamp("locked_until").Nullable().Index()` (`DATETIME`) | Ya | `INDEX` | Batas waktu blokir UTC (`now + 60 menit` saat kegagalan ke-6); `NULL` jika tidak terkunci |
+| `last_attempt_at` | `Timestamp("last_attempt_at").Index()` (`DATETIME`) | Tidak | `INDEX` | Waktu percobaan gagal terakhir (UTC via `date.Now(ctx)`) |
+
+- **Integritas Konkurensi**: Pembaruan counter menggunakan `db.TransactionValueWithAttempts(ctx, 3, ...)` + `InsertOrIgnore` + `LockForUpdate()` pada primary key `attempt_key` (InnoDB row-level lock) agar aman terhadap *race condition*.
+- **Reset Otomatis**: Baris dihapus (counter kembali `0`) segera saat login berhasil atau ketika masa blokir 60 menit berakhir.
+
+#### F. Tabel Pelacak Migrasi Internal (`migrations`)
 Dibuat otomatis oleh `go run . migrate` pada eksekusi pertama untuk mencatat `Name` setiap migrasi yang sudah diterapkan secara berurutan.
 
 ### 3.3 Skema RBAC Bawaan `github.com/spatie/laravel-permission-go@v0.1.6`
